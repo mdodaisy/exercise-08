@@ -1,0 +1,207 @@
+---
+title: "exercise-08"
+format: html
+editor_options: 
+  chunk_output_type: console
+---
+
+### Load in required packages
+```{r}
+#| output: false
+library(tidyverse)
+library(skimr)
+library(ggplot2)
+library(patchwork)
+library(broom)
+library(infer)
+```
+
+# Step 1
+Load the data in as a "tibble" named **d** and do a quick exploratory analysis where you generate a five-number summary, plus mean and standard deviation, for each quantitative variable. 
+```{r}
+# load in dataset 
+d <- read_csv("https://raw.githubusercontent.com/difiore/ada-datasets/main/Street_et_al_2017.csv")
+
+# exploratory analysis
+skim(d)
+```
+
+# Step 2
+From this dataset, plot brain size (ECV) as a function of social group size (Group_size), longevity (Longevity), juvenile period length (Weaning), and reproductive lifespan (Repro_lifespan).
+```{r}
+#| warning: false
+
+# ECV ~ Group Size
+p1 <- d %>%
+  ggplot(aes(x = Group_size, y = ECV)) +
+  geom_point()
+
+# ECV ~ Longevity
+p2 <- d %>%
+  ggplot(aes(x = Longevity, y = ECV)) +
+  geom_point()
+
+# ECV ~ Weaning
+p3 <- d %>%
+  ggplot(aes(x = Weaning, y = ECV)) +
+  geom_point()
+
+# ECV ~ Reproductive Lifespan
+p4 <- d %>%
+  ggplot(aes(x = Repro_lifespan, y = ECV)) +
+  geom_point()
+
+p1 + p2 + p3 + p4
+```
+
+# Step 3
+Derive by hand the ordinary least squares regression coefficients beta1 and beta0 for ECV as a function of social group size.
+```{r}
+d_clean <- d %>%
+  drop_na(Group_size, ECV)
+
+# Calculating B1 by hand
+B1 <- cov(d_clean$Group_size, d_clean$ECV)/var(d_clean$Group_size)
+B1
+
+# Calculating B0 by hand
+B0 <- mean(d_clean$ECV) - (B1*mean(d_clean$Group_size))
+B0
+```
+
+# Step 4
+Confirm that you get the same results using the lm() function.
+```{r}
+m <- lm(ECV ~ Group_size, data = d_clean)
+m
+```
+
+# Step 5
+Repeat the analysis above for three different major radiations of primates - “catarrhines”, “platyrrhines”, and “strepsirhines”) separately. These are stored in the variable Taxonomic_group. Do your regression coefficients differ among groups? How might you determine this?
+```{r}
+# Catarrhines
+d.cat <- d %>%
+  filter(Taxonomic_group == "Catarrhini") %>%
+  drop_na(Group_size, ECV)
+
+B1.cat <- cov(d.cat$Group_size, d.cat$ECV)/var(d.cat$Group_size)
+B1.cat
+
+B0.cat <- mean(d.cat$ECV) - (B1.cat*mean(d.cat$Group_size))
+B0.cat
+
+m.cat <- lm(ECV ~ Group_size, data = d.cat)
+m.cat
+
+# Platyrrhines
+d.plat <- d %>%
+   filter(Taxonomic_group == "Platyrrhini") %>%
+  drop_na(Group_size, ECV)
+
+B1.plat <- cov(d.plat$Group_size, d.plat$ECV)/var(d.plat$Group_size)
+B1.plat
+
+B0.plat <- mean(d.plat$ECV) - (B1.plat*mean(d.plat$Group_size))
+B0.plat
+
+m.plat <- lm(ECV ~ Group_size, data = d.plat)
+m.plat
+
+# Strepsirhines
+d.strep <- d %>%
+   filter(Taxonomic_group == "Strepsirhini") %>%
+  drop_na(Group_size, ECV)
+
+B1.strep <- cov(d.strep$Group_size, d.strep$ECV)/var(d.strep$Group_size)
+B1.strep
+
+B0.strep <- mean(d.strep$ECV) - (B1.strep*mean(d.strep$Group_size))
+B0.strep
+
+m.strep <- lm(ECV ~ Group_size, data = d.strep)
+m.strep
+```
+The intercepts vary, but the slopes are relatively consistent among groups. To determine this statistically, you could use permutation testing or bootstrapping. If the permutation p-value is small or the confidence interval for the difference in slopes excludes zero, then the slopes significantly differ.
+
+# Step 6
+For your first regression of ECV on social group size, calculate the standard error for the slope coefficient, the 95% CI, and the p value associated with this coefficient by hand. Also extract this same information from the results of running the lm() function.
+```{r}
+# calculating standard error by hand
+B1.se <- sqrt((sum((d_clean$ECV - ((B1*d_clean$Group_size)+B0))^2)) / ((nrow(d_clean)-2)*(sum((d_clean$Group_size - mean(d_clean$Group_size))^2))))
+B1.se
+
+# calculating 95% CIs by hand
+alpha <- 1 - 0.95
+lower <- B1 - qt(1 - alpha/2, df = nrow(d_clean) - 2) * B1.se
+upper <- B1 + qt(1 - alpha/2, df = nrow(d_clean) - 2) * B1.se
+CI <- cbind(lower, upper)
+CI
+
+# calculating p-value by hand
+# t = estimate/SE
+# p-value = 2*pt(t, df=nrow-2)
+t <- B1/B1.se
+p.value <- 2 * pt(t, df = nrow(d_clean)-2, lower.tail = FALSE)
+p.value
+
+# extracting results from the model
+tidy(m, conf.int = TRUE, conf.level = 1 - alpha)
+```
+
+# Step 7
+Use a permutation approach with 1000 permutations to generate a null sampling distribution for the slope coefficient. What is it that you need to permute? What is the p value associated with your original slope coefficient? You can use either the quantile method (i.e., using quantiles from the actual permutation-based null sampling distribution) or a theory-based method (i.e., using the standard deviation of the permutation-based null sampling distribution as the estimate of the standard error, along with a normal or t distribution), or both, to calculate this p value.
+```{r}
+permuted.slope <- d_clean %>%
+  # specify model
+  specify(formula = ECV ~ Group_size) %>%
+  
+  # declare null hypothesis
+  hypothesize(null = "independence") %>%
+  
+  # generate replicates of "permutated" data under the assumption that the null hypothesis is true
+  generate(reps = 1000, type = "permute") %>%
+  
+  # calculate slope statistic
+  calculate(stat = "slope")
+
+head(permuted.slope)
+
+# get p-value
+obs_coef <- tidy(m) %>%
+  filter(term == "Group_size") %>%
+  pull(estimate)
+
+p.value.perm <- permuted.slope %>%
+  summarise(p_value = mean(abs(stat) >= abs(obs_coef)))
+p.value.perm
+```
+The `infer` package permutes the response variable, ECV. The p-value associated with the original slope coefficient is zero, providing strong evidence against the null hypothesis. 
+
+# Step 8
+Use bootstrapping to generate a 95% CI for your estimate of the slope coefficient using both the quantile method and the theory-based method (i.e., using the standard deviation of the bootstrapped sampling distribution as an estimate of the standard error). Do these CIs suggest that your slope coefficient is different from zero?
+```{r}
+boot.slope <- d_clean %>%
+  # specify model
+  specify(ECV ~ Group_size) %>%
+  
+  # generate bootstrap replicates 
+  generate(reps = 1000, type = "bootstrap") %>%
+  
+  # calculate the slope statistic
+  calculate(stat = "slope")
+
+head(boot.slope)
+
+# get quantile CIs
+boot.quantile.cis <- boot.slope %>%
+  summarise(lower = quantile(stat, 0.025),
+            upper = quantile(stat, 0.975))
+boot.quantile.cis
+
+# get theory-based CIs
+lower.boot <- mean(boot.slope$stat) - qnorm(1 - alpha/2) * sd(boot.slope$stat)
+upper.boot <- mean(boot.slope$stat) + qnorm(1 - alpha/2) * sd(boot.slope$stat)
+boot.theory.cis <- cbind(lower.boot, upper.boot)
+boot.theory.cis
+```
+Yes, both CIs exclude zero so it can be concluded that the slope coefficient is significantly different from zero.
